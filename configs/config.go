@@ -6,6 +6,7 @@ import (
 	"github.com/rs/zerolog"
 	"log"
 	"os"
+	"regexp"
 )
 
 type Config struct {
@@ -17,6 +18,7 @@ type ConfRustFS struct {
 	Url       string
 	AccessKey string
 	SecretKey string
+	Timeout   string
 }
 
 type ConfZerolog struct {
@@ -28,14 +30,21 @@ func LoadConfig(envFile string) *Config {
 	err := godotenv.Load(envFile)
 	if err != nil {
 		log.Printf("Error loading .env file: %s. Using default config.", err.Error())
-		return &Config{
-			Storage: ConfRustFS{
-				Url:       "localhost",
-				AccessKey: "doc-manager",
-				SecretKey: "doc-manager",
-			},
-		}
 	}
+
+	var storageConf ConfRustFS
+
+	storageConf.Url = getEnvValue("RUSTFS_URL", "localhost", nil)
+	storageConf.AccessKey = getEnvValue("RUSTFS_ACCESS_KEY", "doc-manager", nil)
+	storageConf.SecretKey = getEnvValue("RUSTFS_SECRET_KEY", "doc-manager", nil)
+
+	var durationRegex = regexp.MustCompile(`^((\d+(\.\d+)?)(ns|us|µs|ms|s|m|h))+$`)
+	storageConf.Timeout = getEnvValue("RUSTFS_TIMEOUT", "5s", func(value string) error {
+		if !durationRegex.MatchString(value) {
+			return errors.New("wrong value in variable RUSTFS_TIMEOUT, use 5s timeout")
+		}
+		return nil
+	})
 
 	var logConf ConfZerolog
 
@@ -73,15 +82,8 @@ func LoadConfig(envFile string) *Config {
 	})
 
 	return &Config{
-		Storage: ConfRustFS{
-			Url:       getEnvValue("RUSTFS_URL", "localhost", nil),
-			AccessKey: getEnvValue("RUSTFS_ACCESS_KEY", "doc-manager", nil),
-			SecretKey: getEnvValue("RUSTFS_SECRET_KEY", "doc-manager", nil),
-		},
-		Logger: ConfZerolog{
-			LogLevel:  logConf.LogLevel,
-			LogFormat: logConf.LogFormat,
-		},
+		Storage: storageConf,
+		Logger:  logConf,
 	}
 }
 

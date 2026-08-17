@@ -9,7 +9,7 @@ import (
 
 func app(envFile string) http.Handler {
 	conf := configs.LoadConfig(envFile)
-	rustClient := rustfs_storage.NewStorage(conf)
+	rustClient := rustfs_storage.NewStorage(&conf.Storage)
 }
 
 func main() {
