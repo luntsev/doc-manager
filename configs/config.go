@@ -7,21 +7,25 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"strconv"
 )
 
 type Config struct {
-	Storage ConfRustFS
-	Logger  ConfZerolog
+	Storage S3Conf
+	Logger  ZerologConf
 }
 
-type ConfRustFS struct {
-	Url       string
+type S3Conf struct {
+	Endpoint  string
 	AccessKey string
 	SecretKey string
+	Region    string
+	UseSSL    bool
+	PathStyle bool
 	Timeout   string
 }
 
-type ConfZerolog struct {
+type ZerologConf struct {
 	LogLevel  zerolog.Level
 	LogFormat string
 }
@@ -32,21 +36,36 @@ func LoadConfig(envFile string) *Config {
 		log.Printf("Error loading .env file: %s. Using default config.", err.Error())
 	}
 
-	var storageConf ConfRustFS
+	var s3Conf S3Conf
 
-	storageConf.Url = getEnvValue("RUSTFS_URL", "localhost", nil)
-	storageConf.AccessKey = getEnvValue("RUSTFS_ACCESS_KEY", "doc-manager", nil)
-	storageConf.SecretKey = getEnvValue("RUSTFS_SECRET_KEY", "doc-manager", nil)
+	s3Conf.Endpoint = getEnvValue("S3_ENDPOINT", "localhost", nil)
+	s3Conf.AccessKey = getEnvValue("S3_ACCESS_KEY", "doc-manager", nil)
+	s3Conf.SecretKey = getEnvValue("S3_SECRET_KEY", "doc-manager", nil)
+	s3Conf.SecretKey = getEnvValue("S3_REGION", "local", nil)
+
+	useSSL, err := strconv.ParseBool(getEnvValue("S3_USE_SSL", "false", nil))
+	if err != nil {
+		useSSL = false
+		log.Printf("wrong value in variable S3_USE_SSL: %s", err.Error())
+	}
+	s3Conf.UseSSL = useSSL
+
+	pathStyle, err := strconv.ParseBool(getEnvValue("S3_PATH_STYLE", "true", nil))
+	if err != nil {
+		pathStyle = true
+		log.Printf("wrong value in variable S3_PATH_STYLE: %s", err.Error())
+	}
+	s3Conf.PathStyle = pathStyle
 
 	var durationRegex = regexp.MustCompile(`^((\d+(\.\d+)?)(ns|us|µs|ms|s|m|h))+$`)
-	storageConf.Timeout = getEnvValue("RUSTFS_TIMEOUT", "5s", func(value string) error {
+	s3Conf.Timeout = getEnvValue("RUSTFS_TIMEOUT", "5s", func(value string) error {
 		if !durationRegex.MatchString(value) {
 			return errors.New("wrong value in variable RUSTFS_TIMEOUT, use 5s timeout")
 		}
 		return nil
 	})
 
-	var logConf ConfZerolog
+	var zerologConf ZerologConf
 
 	logLevelStr := getEnvValue("LOG_LEVEL", "warning", func(value string) error {
 		if value != "trace" && value != "debug" && value != "info" && value != "warning" && value != "error" && value != "fatal" && value != "panic" {
@@ -57,24 +76,24 @@ func LoadConfig(envFile string) *Config {
 
 	switch logLevelStr {
 	case "trace":
-		logConf.LogLevel = zerolog.TraceLevel
+		zerologConf.LogLevel = zerolog.TraceLevel
 	case "debug":
-		logConf.LogLevel = zerolog.DebugLevel
+		zerologConf.LogLevel = zerolog.DebugLevel
 	case "info":
-		logConf.LogLevel = zerolog.InfoLevel
+		zerologConf.LogLevel = zerolog.InfoLevel
 	case "warning":
-		logConf.LogLevel = zerolog.WarnLevel
+		zerologConf.LogLevel = zerolog.WarnLevel
 	case "error":
-		logConf.LogLevel = zerolog.ErrorLevel
+		zerologConf.LogLevel = zerolog.ErrorLevel
 	case "fatal":
-		logConf.LogLevel = zerolog.FatalLevel
+		zerologConf.LogLevel = zerolog.FatalLevel
 	case "panic":
-		logConf.LogLevel = zerolog.PanicLevel
+		zerologConf.LogLevel = zerolog.PanicLevel
 	default:
-		logConf.LogLevel = zerolog.NoLevel
+		zerologConf.LogLevel = zerolog.NoLevel
 	}
 
-	logConf.LogFormat = getEnvValue("LOG_FORMAT", "console", func(value string) error {
+	zerologConf.LogFormat = getEnvValue("LOG_FORMAT", "console", func(value string) error {
 		if value != "json" && value != "console" {
 			return errors.New("wrong value in variable LOG_FORMAT")
 		}
@@ -82,15 +101,15 @@ func LoadConfig(envFile string) *Config {
 	})
 
 	return &Config{
-		Storage: storageConf,
-		Logger:  logConf,
+		Storage: s3Conf,
+		Logger:  zerologConf,
 	}
 }
 
 func getEnvValue(envKey, defaultValue string, fn func(value string) error) string {
 	value := os.Getenv(envKey)
 	if value == "" {
-		log.Printf("Unable load variable %s, using default value: %s", envKey, defaultValue)
+		log.Printf("unable load variable %s, using default value: %s", envKey, defaultValue)
 		return defaultValue
 	}
 
