@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -23,7 +24,7 @@ type S3Storage struct {
 	logger *zerolog.Logger
 }
 
-func NewStorage(conf *configs.S3Conf, bucket string) *S3Storage {
+func NewStorage(conf *configs.S3Conf, log *zerolog.Logger) *S3Storage {
 
 	creds := credentials.NewStaticCredentialsProvider(
 		conf.AccessKey,
@@ -49,6 +50,7 @@ func NewStorage(conf *configs.S3Conf, bucket string) *S3Storage {
 	return &S3Storage{
 		client: client,
 		tm:     transfMgr,
+		logger: log,
 	}
 }
 
@@ -83,6 +85,8 @@ func (s *S3Storage) PutObject(ctx context.Context, bucket, key string, reader io
 		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error loading an object: %s", err.Error()))
 		return "", fmt.Errorf("error loading an object: %w", err)
 	}
+
+	s.logger.Info().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("object %s was upload to bucket %s with key %s", contentType, bucket, key))
 
 	return key, nil
 }
@@ -131,19 +135,18 @@ func (s *S3Storage) DeleteObject(ctx context.Context, bucket, key string) error 
 		return fmt.Errorf("error deleting an object: %w", err)
 	}
 
+	s.logger.Info().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("object with key %s was delete from bucket %s", key, bucket))
+
 	return nil
 }
 
 func (s *S3Storage) ObjectExists(ctx context.Context, bucket, key string) (bool, error) {
 	operationStr := fmt.Sprintf("verifying the existence of an object with key %s in bucket %s", key, bucket)
 
-	if bucket == "" {
-		msg := "bucket name is not set"
-		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
-		return false, errors.New(msg)
-	}
-
-	if !s.BucketExists(ctx, bucket) {
+	if exist, err := s.BucketExists(ctx, bucket); err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error checking the bucket %s: %s", bucket, err.Error()))
+		return false, fmt.Errorf("error checking the bucket %s: %w", bucket, err)
+	} else if !exist {
 		msg := fmt.Sprintf("bucket %s is not found", bucket)
 		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
 		return false, errors.New(msg)
@@ -170,10 +173,10 @@ func (s *S3Storage) ObjectInfo(ctx context.Context, bucket, key string) (*Object
 	operationStr := fmt.Sprintf("getting information about an object with key %s from bucket %s", key, bucket)
 
 	if exist, err := s.ObjectExists(ctx, bucket, key); err != nil {
-		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error checking the existence of the object key: %s", err.Error()))
-		return nil, fmt.Errorf("error checking the existence of the object key: %w", err)
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error checking the existence of the object with key: %s", err.Error()))
+		return nil, fmt.Errorf("error checking the existence of the object with key: %w", err)
 	} else if !exist {
-		msg := fmt.Sprintf("object witch key %s is not found in bucket %s", key, bucket)
+		msg := fmt.Sprintf("object with key %s is not found in bucket %s", key, bucket)
 		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
 		return nil, errors.New(msg)
 	}
@@ -185,6 +188,7 @@ func (s *S3Storage) ObjectInfo(ctx context.Context, bucket, key string) (*Object
 
 	result, err := s.client.HeadObject(ctx, input)
 	if err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("failed to get object info: %s", err.Error()))
 		return nil, fmt.Errorf("failed to get object info: %w", err)
 	}
 
@@ -200,13 +204,11 @@ func (s *S3Storage) ObjectInfo(ctx context.Context, bucket, key string) (*Object
 func (s *S3Storage) ListObjects(ctx context.Context, bucket, prefix string) ([]ObjectInfo, error) {
 	operationStr := fmt.Sprintf("getting a list of objects with prefix %s from bucket %s", prefix, bucket)
 
-	if bucket == "" {
-		msg := "bucket name is not set"
+	if exist, err := s.BucketExists(ctx, bucket); err != nil {
+		msg := fmt.Sprintf("error checking the bucket %s", bucket)
 		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
 		return nil, errors.New(msg)
-	}
-
-	if !s.BucketExists(ctx, bucket) {
+	} else if !exist {
 		msg := fmt.Sprintf("bucket %s is not found", bucket)
 		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
 		return nil, errors.New(msg)
@@ -240,7 +242,7 @@ func (s *S3Storage) ListObjects(ctx context.Context, bucket, prefix string) ([]O
 	return objects, nil
 }
 
-func (s *S3Storage) UploadObject(ctx context.Context, bucket, key, filePath string, contentType string) (string, error) {
+func (s *S3Storage) UploadObject(ctx context.Context, bucket, key, filePath, contentType string) (string, error) {
 	operationStr := fmt.Sprintf("uploading a %s object from file %s to bucket %s with key %s", contentType, filePath, bucket, key)
 
 	if key == "" {
@@ -279,10 +281,12 @@ func (s *S3Storage) UploadObject(ctx context.Context, bucket, key, filePath stri
 		return "", fmt.Errorf("error loading an object: %w", err)
 	}
 
+	s.logger.Info().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("object from file %s was upload to bucket %s with key %s", filePath, bucket, key))
+
 	return key, nil
 }
 
-func (s *S3Storage) DownloadObject(ctx context.Context, bucket, key, filePath string) error {
+func (s *S3Storage) DownloadObject(ctx context.Context, bucket, key, filePath, contentType string) error {
 	operationStr := fmt.Sprintf("downloading an object with key %s from bucket %s to file %s", key, bucket, filePath)
 
 	if exist, err := s.ObjectExists(ctx, bucket, key); err != nil {
@@ -307,18 +311,147 @@ func (s *S3Storage) DownloadObject(ctx context.Context, bucket, key, filePath st
 		WriterAt: file,
 	})
 
+	s.logger.Info().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("object with key %s from bucket %s was saved to file %s", key, bucket, filePath))
+
 	return err
 }
 
-func (s *S3Storage) BucketExists(ctx context.Context, bucket string) bool {
+func (s *S3Storage) GetObjectURL(ctx context.Context, bucket, key string, expiry time.Duration) (string, error) {
+	operationStr := fmt.Sprintf("generating a URL for an object with key %s in bucket %s", key, bucket)
+
+	if exist, err := s.ObjectExists(ctx, bucket, key); err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error checking the existence of the object key: %s", err.Error()))
+		return "", fmt.Errorf("error checking the existence of the object key: %w", err)
+	} else if !exist {
+		msg := fmt.Sprintf("object witch key %s is not found in bucket %s", key, bucket)
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
+		return "", errors.New(msg)
+	}
+
+	presignClient := s3.NewPresignClient(s.client)
+
+	input := &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+	}
+
+	result, err := presignClient.PresignGetObject(ctx, input, func(o *s3.PresignOptions) {
+		o.Expires = expiry
+	})
+	if err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("failed to generate presigned URL: %s", err.Error()))
+		return "", fmt.Errorf("failed to generate presigned URL: %w", err)
+	}
+
+	s.logger.Info().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("presigned URL generated successfully: %s", result.URL))
+
+	return result.URL, nil
+}
+
+func (s *S3Storage) CopyObject(ctx context.Context, srcKey, srcBucket, dstKey, dstBucket string) error {
+	operationStr := fmt.Sprintf("copying object with key %s from bucket %s to bucket %s wich key %s", srcKey, srcBucket, dstBucket, dstKey)
+
+	if exist, err := s.ObjectExists(ctx, srcBucket, srcKey); err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error checking the existence of the object key: %s", err.Error()))
+		return fmt.Errorf("error checking the existence of the object key: %w", err)
+	} else if !exist {
+		msg := fmt.Sprintf("object witch key %s is not found in bucket %s", srcKey, srcBucket)
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
+		return errors.New(msg)
+	}
+
+	if exist, err := s.ObjectExists(ctx, dstBucket, dstKey); err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error checking the existence of the object key: %s", err.Error()))
+		return fmt.Errorf("error checking the existence of the object key: %w", err)
+	} else if exist {
+		msg := fmt.Sprintf("object witch key %s alredy exist in bucket %s", dstKey, dstBucket)
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
+		return errors.New(msg)
+	}
+
+	if _, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket:     aws.String(dstBucket),
+		Key:        aws.String(dstKey),
+		CopySource: aws.String(srcBucket + "/" + srcKey),
+	}); err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("copy error: %s", err.Error()))
+		return fmt.Errorf("copy error: %w", err)
+	}
+
+	s.logger.Info().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("object with key %s from bucket %s was copied to bucket %s with key %s", srcKey, srcBucket, dstBucket, dstKey))
+
+	return nil
+}
+
+func (s *S3Storage) CreateBucket(ctx context.Context, bucket string) error {
+	operationStr := fmt.Sprintf("creating new bucket %s", bucket)
+
+	if exist, err := s.BucketExists(ctx, bucket); err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error checking the bucket %s: %s", bucket, err.Error()))
+		return fmt.Errorf("error checking the bucket %s: %s", bucket, err)
+	} else if exist {
+		msg := fmt.Sprintf("bucket %s alredy exist", bucket)
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
+		return errors.New(msg)
+	}
+
+	input := &s3.CreateBucketInput{
+		Bucket: aws.String(bucket),
+	}
+
+	if _, err := s.client.CreateBucket(ctx, input); err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error with create new bucket %s", err.Error()))
+		return fmt.Errorf("error with create new bucket %w", err)
+	}
+
+	s.logger.Info().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("new bucket %s was created", bucket))
+
+	return nil
+}
+
+func (s *S3Storage) DeleteBucket(ctx context.Context, bucket string) error {
+	operationStr := fmt.Sprintf("deletingbucket %s", bucket)
+
+	if exist, err := s.BucketExists(ctx, bucket); err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error checking the bucket %s: %s", bucket, err.Error()))
+		return fmt.Errorf("error checking the bucket %s: %s", bucket, err)
+	} else if !exist {
+		msg := fmt.Sprintf("bucket %s not found", bucket)
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
+		return errors.New(msg)
+	}
+
+	input := &s3.DeleteBucketInput{
+		Bucket: aws.String(bucket),
+	}
+
+	if _, err := s.client.DeleteBucket(ctx, input); err != nil {
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("error deleting bucket %s: %s", bucket, err.Error()))
+		return fmt.Errorf("error deleting bucket %s: %s", bucket, err)
+	}
+
+	s.logger.Info().Timestamp().Str("operation", operationStr).Msg(fmt.Sprintf("bucket %s was deleted", bucket))
+
+	return nil
+}
+
+func (s *S3Storage) BucketExists(ctx context.Context, bucket string) (bool, error) {
+	operationStr := fmt.Sprintf("verifying the existence bucket %s", bucket)
+
+	if bucket == "" {
+		msg := "bucket name is not set"
+		s.logger.Error().Timestamp().Str("operation", operationStr).Msg(msg)
+		return false, errors.New(msg)
+	}
+
 	input := &s3.HeadBucketInput{
 		Bucket: aws.String(bucket),
 	}
 
 	_, err := s.client.HeadBucket(ctx, input)
 	if err != nil {
-		return false
+		return false, nil
 	}
 
-	return true
+	return true, nil
 }

@@ -26,7 +26,7 @@ type StorageInterface interface {
 	ListObjects(ctx context.Context, bucket, prefix string) ([]ObjectInfo, error)
 
 	// Дополнительные операции
-	UploadObject(ctx context.Context, bucket, key, filePath string, contentType string) (string, error)
+	UploadObject(ctx context.Context, bucket, key, filePath, contentType string) (string, error)
 	DownloadObject(ctx context.Context, bucket, key, filePath string) error
 	ObjectURL(ctx context.Context, bucket, key string, expiry time.Duration) (string, error)
 	CopyObject(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string) error
