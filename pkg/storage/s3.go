@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"doc-manager/configs"
 	"errors"
 	"fmt"
 	"io"
@@ -24,8 +23,17 @@ type S3Storage struct {
 	logger *zerolog.Logger
 }
 
-func NewStorage(conf *configs.S3Conf, log *zerolog.Logger) *S3Storage {
+type S3Config struct {
+	Endpoint  string
+	AccessKey string
+	SecretKey string
+	Region    string
+	UseSSL    bool
+	PathStyle bool
+	Timeout   string
+}
 
+func NewStorage(conf *S3Config, log *zerolog.Logger) *S3Storage {
 	creds := credentials.NewStaticCredentialsProvider(
 		conf.AccessKey,
 		conf.SecretKey,

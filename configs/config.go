@@ -2,27 +2,19 @@ package configs
 
 import (
 	"errors"
-	"github.com/joho/godotenv"
-	"github.com/rs/zerolog"
 	"log"
 	"os"
 	"regexp"
 	"strconv"
+
+	"doc-manager/pkg/storage"
+	"github.com/joho/godotenv"
+	"github.com/rs/zerolog"
 )
 
 type Config struct {
-	Storage S3Conf
+	Storage storage.S3Config
 	Logger  ZerologConf
-}
-
-type S3Conf struct {
-	Endpoint  string
-	AccessKey string
-	SecretKey string
-	Region    string
-	UseSSL    bool
-	PathStyle bool
-	Timeout   string
 }
 
 type ZerologConf struct {
@@ -36,7 +28,7 @@ func LoadConfig(envFile string) *Config {
 		log.Printf("Error loading .env file: %s. Using default config.", err.Error())
 	}
 
-	var s3Conf S3Conf
+	var s3Conf storage.S3Config
 
 	s3Conf.Endpoint = getEnvValue("S3_ENDPOINT", "localhost", nil)
 	s3Conf.AccessKey = getEnvValue("S3_ACCESS_KEY", "doc-manager", nil)
